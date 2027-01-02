@@ -544,6 +544,99 @@ public class VendorMotorTest
             m -> m.setVelocity(15.0));
     }   //nativeProfile
 
+    /**
+     * This test sends a feedforward with the target to the motor controller's own PID control. All gains are 0, so the
+     * feedforward is the only output.
+     *
+     * @param talonFx specifies true for a TalonFX, false for a SPARK MAX.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void powerCompensation(boolean talonFx)
+    {
+        TrcMotor.PidParams noGains =
+            new TrcMotor.PidParams().setPidCoefficients(0.0, 0.0, 0.0).setPidControlParams(0.05, false);
+        Recording vendor = compare(
+            "position power compensation", talonFx, 400,
+            m ->
+            {
+                m.setPositionPidParameters(noGains, null);
+                m.setPositionPidPowerComp(motor -> 1.5);
+            },
+            m -> m.setPosition(100.0));
+        assertEquals(1.5, getAverage(vendor.voltage, 350, VOLTAGE_PERIOD), 0.1);
+
+        vendor = compare(
+            "velocity power compensation", talonFx, 400,
+            m ->
+            {
+                m.setVelocityPidParameters(noGains, null);
+                m.setVelocityPidPowerComp(motor -> -1.5);
+            },
+            m -> m.setVelocity(20.0));
+        assertEquals(-1.5, getAverage(vendor.voltage, 350, VOLTAGE_PERIOD), 0.1);
+
+        // Without voltage compensation, the feedforward is a part of the battery voltage.
+        vendor = runVendor(
+            talonFx, 400,
+            m ->
+            {
+                m.setVoltageCompensationEnabled(null);
+                m.setPositionPidParameters(noGains, null);
+                m.setPositionPidPowerComp(motor -> 0.125);
+            },
+            m -> m.setPosition(100.0));
+        assertEquals(1.5, getAverage(vendor.voltage, 350, VOLTAGE_PERIOD), 0.1);
+    }   //powerCompensation
+
+    /**
+     * This test checks the direction of kS in position control of a TalonFX. Without a motion profile, it follows the
+     * position error. With one, it follows the velocity of the profile, so it stops when the profile has ended.
+     */
+    @Test
+    public void talonFxPositionStaticFriction()
+    {
+        TrcMotor.PidParams staticOnly =
+            new TrcMotor.PidParams().setPidCoefficients(0.0, 0.0, 0.0).setFFCoefficients(0.5, 0.0, 0.0)
+                .setPidControlParams(0.05, false);
+        Recording vendor = compare(
+            "position kS", true, 400, m -> m.setPositionPidParameters(staticOnly, null),
+            m -> m.setPosition(100.0), m -> m.setPosition(-100.0));
+        assertEquals(0.5, getAverage(vendor.voltage, 350, VOLTAGE_PERIOD), 0.1);
+        assertEquals(-0.5, getAverage(vendor.voltage, 750, VOLTAGE_PERIOD), 0.1);
+
+        // The profile takes 0.45 sec. The motor is still far from the target then: kS alone hardly turns it.
+        vendor = compare(
+            "position profile kS", true, 800,
+            m ->
+            {
+                m.setPositionPidParameters(staticOnly, null);
+                m.enableNativeMotionProfile(10.0, 40.0, 0.0, 5.0);
+            },
+            m -> m.setPosition(2.0));
+        assertEquals(0.5, getAverage(vendor.voltage, 200, VOLTAGE_PERIOD), 0.1);
+        assertEquals(0.0, getAverage(vendor.voltage, 750, VOLTAGE_PERIOD), 0.1);
+    }   //talonFxPositionStaticFriction
+
+    /**
+     * This test shows what kS of a SPARK MAX does in position control without a motion profile.
+     */
+    @Test
+    public void sparkMaxPositionStaticFriction()
+    {
+        Recording vendor = runVendor(
+            false, 400,
+            m -> m.setPositionPidParameters(
+                new TrcMotor.PidParams().setPidCoefficients(0.0, 0.0, 0.0).setFFCoefficients(0.5, 0.0, 0.0)
+                    .setPidControlParams(0.05, false),
+                null),
+            m -> m.setPosition(100.0));
+        double voltage = getAverage(vendor.voltage, 350, VOLTAGE_PERIOD);
+        System.out.println("SPARK MAX position kS 0.5 V: " + voltage + " V");
+        // kS follows the velocity set point, which is 0.
+        assertEquals(0.0, voltage, 0.1);
+    }   //sparkMaxPositionStaticFriction
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     public void follower(boolean talonFx) throws InterruptedException
