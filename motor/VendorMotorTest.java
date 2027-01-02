@@ -619,22 +619,36 @@ public class VendorMotorTest
     }   //talonFxPositionStaticFriction
 
     /**
-     * This test shows what kS of a SPARK MAX does in position control without a motion profile.
+     * This test checks the direction of kS in position control of a SPARK MAX without a motion profile: as with a
+     * TalonFX, it follows the position error. It also shows what kS does when a motion profile has ended.
      */
     @Test
     public void sparkMaxPositionStaticFriction()
     {
+        TrcMotor.PidParams staticOnly =
+            new TrcMotor.PidParams().setPidCoefficients(0.0, 0.0, 0.0).setFFCoefficients(0.5, 0.0, 0.0)
+                .setPidControlParams(0.05, false);
         Recording vendor = runVendor(
-            false, 400,
-            m -> m.setPositionPidParameters(
-                new TrcMotor.PidParams().setPidCoefficients(0.0, 0.0, 0.0).setFFCoefficients(0.5, 0.0, 0.0)
-                    .setPidControlParams(0.05, false),
-                null),
-            m -> m.setPosition(100.0));
-        double voltage = getAverage(vendor.voltage, 350, VOLTAGE_PERIOD);
-        System.out.println("SPARK MAX position kS 0.5 V: " + voltage + " V");
-        // kS follows the velocity set point, which is 0.
-        assertEquals(0.0, voltage, 0.1);
+            false, 400, m -> m.setPositionPidParameters(staticOnly, null),
+            m -> m.setPosition(100.0), m -> m.setPosition(-100.0));
+        double forward = getAverage(vendor.voltage, 350, VOLTAGE_PERIOD);
+        double backward = getAverage(vendor.voltage, 750, VOLTAGE_PERIOD);
+
+        vendor = runVendor(
+            false, 800,
+            m ->
+            {
+                m.setPositionPidParameters(staticOnly, null);
+                // The tolerance is so large that MAXMotion doesn't plan again.
+                m.enableNativeMotionProfile(10.0, 40.0, 0.0, 100.0);
+            },
+            m -> m.setPosition(2.0));
+        System.out.println(
+            "SPARK MAX position kS 0.5 V: forward " + forward + ", backward " + backward + ", during the profile " +
+            getAverage(vendor.voltage, 200, VOLTAGE_PERIOD) + ", after it " +
+            getAverage(vendor.voltage, 750, VOLTAGE_PERIOD));
+        assertEquals(0.5, forward, 0.1);
+        assertEquals(-0.5, backward, 0.1);
     }   //sparkMaxPositionStaticFriction
 
     @ParameterizedTest
